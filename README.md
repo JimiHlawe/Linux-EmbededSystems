@@ -1,24 +1,90 @@
-# Sysmon - Phase 3 (No Pthreads)
 
-This version handles different sensor intervals without using threads.
+# Sysmon Phase 3B
 
-- mem_sensor - updates every 1 second.
-- cpu_sensor - updates every 3 seconds.
-- proc_sensor - updates every 5 seconds.
+In this phase I added a watchdog to restart sensors when they crash.
 
-Sysmond uses poll() to read and print new data when it arrives, without waiting for the slowest sensor.
+I continued from phase3-no-pthreads.
 
-## Makefile
+## Prerequisites
 
-- `make` - compiles all programs.
-- `make run` - starts sysmond and the sensors.
-- `make clean` - removes compiled programs.
+I created a new branch called phase3b.
 
-Press Ctrl+C to stop everything.
+The code compiled without warnings and there were no running sensors or old FIFO files.
 
-## Changes
+![Clean baseline](screenshots/01_clean_baseline.png)
 
-- Removed pthreads and mutex.
-- Used poll() instead of reader threads.
-- Kept pipes and FIFOs for communication.
-- Added a cleanup() function instead of goto.
+## Experiment 1
+
+I killed the memory sensor with kill -9.
+
+Before the crash:
+
+![Before](screenshots/02_memory_before_crash.png)
+
+After the crash:
+
+![After](screenshots/03_memory_after_crash.png)
+
+![Recovery](screenshots/04_memory_recovery.png)
+
+The memory sensor restarted with a new PID.
+
+Question 1A:
+
+The pipe inode changed from 1131062 to 1131091.
+
+The old pipe has no writer after the sensor dies. Sysmond needs to create a new pipe. The FD number is still 5 but it points to a different pipe.
+
+Question 1B:
+
+The CPU FIFO FD stayed 3 and the Process FIFO FD stayed 4.
+
+## Experiment 2
+
+I killed the CPU sensor and sysmond started it again.
+
+The PID changed from 564873 to 565036.
+
+![CPU crash](screenshots/05_cpu_after_crash.png)
+
+![CPU recovery](screenshots/06_cpu_recovery.png)
+
+Question 2A:
+
+Read returns 0 because the writer is gone and there is no more data to read. The FIFO file still exists.
+
+Question 2B:
+
+The new CPU sensor does not block because sysmond already has the FIFO open for reading.
+
+## Experiment 3
+
+I restarted sysmond and killed each sensor twice.
+
+Before:
+
+![Before stress test](screenshots/07_stress_before.png)
+
+After 6 crashes:
+
+![Recovery](screenshots/08_stress_recovery.png)
+
+All sensors restarted twice.
+
+![After stress test](screenshots/09_stress_after.png)
+
+There were no zombie processes in the project and the number of open FDs stayed 6.
+
+## Clean Shutdown
+
+I pressed Ctrl+C.
+
+All sensors stopped and both FIFO files were removed.
+
+![Shutdown](screenshots/10_clean_shutdown.png)
+
+## Summary
+
+All 3 experiments worked.
+
+Sysmond continued working after the sensors crashed.
