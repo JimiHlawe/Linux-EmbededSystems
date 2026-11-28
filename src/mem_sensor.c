@@ -1,33 +1,49 @@
-
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <mqueue.h>
+#include <signal.h>
+#include <errno.h>
 #include <sysmon_ipc.h>
 
-int main(int argc, char *argv[])
+volatile sig_atomic_t running = 1;
+
+void stop_program(int sig)
+{
+    (void)sig;
+    running = 0;
+}
+
+int main(void)
 {
     FILE *file;
     MemData memory;
     char line[256];
     char name[50];
     long value;
-    int pipe_fd = STDOUT_FILENO;
+    mqd_t mq;
 
-    // Get pipe descriptor from parent
-    if (argc > 1) {
-        pipe_fd = atoi(argv[1]);
+    signal(SIGTERM, stop_program);
+    signal(SIGINT, stop_program);
+
+    // Open message queue
+    mq = mq_open(MEM_QUEUE_NAME, O_WRONLY | O_NONBLOCK);
+
+    if (mq == (mqd_t)-1) {
+        perror("mq_open");
+        return 1;
     }
 
-    while (1) {
+    while (running) {
 
         memory = (MemData){0};
 
-        // Open memory information
         file = fopen("/proc/meminfo", "r");
 
         if (file == NULL) {
             perror("meminfo");
+            mq_close(mq);
             return 1;
         }
 
@@ -55,14 +71,18 @@ int main(int argc, char *argv[])
 
         fclose(file);
 
-        // Send data to parent
-        if (write(pipe_fd, &memory, sizeof(memory)) != sizeof(memory)) {
-            perror("write");
+        // Send memory data
+        if (mq_send(mq, (char *)&memory, sizeof(memory), 1) == -1 &&
+            errno != EAGAIN && running) {
+            perror("mq_send");
+            mq_close(mq);
             return 1;
         }
 
         sleep(1);
     }
+
+    mq_close(mq);
 
     return 0;
 }
